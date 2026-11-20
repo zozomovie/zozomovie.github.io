@@ -2432,27 +2432,38 @@ async function fetchTMDB(movie){
            return only a single matching backdrop on some mobile/browser
            requests. We want the complete backdrop gallery. */
 
-        /* Do not block the movie page on the optional /images request.
-           The detail endpoint already includes images. */
-        const response = await tmdbFetch(detailUrl.toString());
-        if(!response.ok) return null;
-
-        const data = await response.json();
-
-        /* Get the dedicated backdrop list before rendering.
-           This is important on mobile: the detail response can contain
-           only a main backdrop, while /images contains the full gallery. */
+        /* Fetch details and the dedicated image gallery independently.
+           Movie details failing must NOT prevent Movie Clips from using
+           the TMDB /images endpoint. */
+        const data = { images:{backdrops:[]} };
         try{
-            const imageResponse = await tmdbFetch(imageUrl.toString());
-            if(imageResponse?.ok){
-                const imageData = await imageResponse.json();
-                if(Array.isArray(imageData?.backdrops) && imageData.backdrops.length){
-                    data.images = data.images || {};
-                    data.images.backdrops = imageData.backdrops;
-                }
+            const response = await tmdbFetch(detailUrl.toString());
+            if(response?.ok){
+                const detailData = await response.json();
+                Object.assign(data,detailData || {});
+                data.images = data.images || {};
             }
         }catch{}
 
+        /* The /images endpoint is the authoritative gallery source.
+           Retry once with language inclusion if the unfiltered request
+           fails or returns an empty backdrop list. */
+        try{
+            let imageResponse = await tmdbFetch(imageUrl.toString());
+            let imageData = imageResponse?.ok ? await imageResponse.json() : null;
+            if(!Array.isArray(imageData?.backdrops) || !imageData.backdrops.length){
+                imageUrl.searchParams.set("include_image_language","en,null");
+                imageResponse = await tmdbFetch(imageUrl.toString());
+                imageData = imageResponse?.ok ? await imageResponse.json() : null;
+            }
+            if(Array.isArray(imageData?.backdrops) && imageData.backdrops.length){
+                data.images = data.images || {};
+                data.images.backdrops = imageData.backdrops;
+            }
+        }catch{}
+
+        /* No usable details or images? Keep the caller's fallback logic. */
+        if(!Object.keys(data).length) return null;
         return data;
     }catch(error){
         return null;
@@ -2724,7 +2735,9 @@ function normalizeClips(movie,tmdb){
     */
 
     const tmdbBackdrops = toImageList(
-        tmdb?.images?.backdrops || tmdb?.backdrops || []
+        (Array.isArray(tmdb?.images?.backdrops) && tmdb.images.backdrops.length)
+            ? tmdb.images.backdrops
+            : (tmdb?.backdrops || [])
     )
     .map(item => {
         if(typeof item === "string") return tmdbImage(item,"original");
@@ -3622,7 +3635,13 @@ function initInteractions(movie,clips,similar,tmdb){
 
     track?.querySelectorAll("img").forEach(img=>{
         img.addEventListener("error",()=>{
-            img.style.opacity="0";
+            const fallback = document.getElementById("backdropImg")?.src || "";
+            if(fallback && img.src !== fallback){
+                img.src = fallback;
+                img.style.opacity = "1";
+            }else{
+                img.style.opacity = "0";
+            }
         },{once:true});
     });
 
