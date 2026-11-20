@@ -2739,7 +2739,10 @@ function normalizeClips(movie,tmdb){
     .filter(Boolean);
 
     if(tmdbBackdrops.length){
-        return [...new Set(tmdbBackdrops)].slice(3,8).map(image => ({
+        /* Use the first available TMDB backdrops. The previous slice(3,8)
+           discarded galleries containing fewer than four images, causing
+           Movie Clips to fall back to a single main backdrop. */
+        return [...new Set(tmdbBackdrops)].slice(0,5).map(image => ({
             image,
             quote:""
         }));
