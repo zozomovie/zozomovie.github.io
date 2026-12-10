@@ -2325,58 +2325,30 @@ function getBackdrop(movie,tmdb){
    TMDB
 ========================================================= */
 
-async function getTMDBTokenAsync(){
-    const local = getTMDBToken();
-    if(local) return local;
-    try{
-        const {data,error} = await supabaseClient
-            .from("admin_settings")
-            .select("tmdb_token,updated_at")
-            .order("updated_at",{ascending:false})
-            .limit(1);
-        if(!error && Array.isArray(data) && data[0]?.tmdb_token){
-            const token = String(data[0].tmdb_token).trim();
-            try{
-                localStorage.setItem("cineflix_tmdb_token",token);
-                sessionStorage.setItem("cineflix_tmdb_token",token);
-            }catch{}
-            return token;
-        }
-    }catch{}
-    return "";
-}
-
+/*
+   TMDB requests are routed through the Supabase Edge Function.
+   The TMDB Read Access Token stays server-side in admin_settings and is
+   never selected by the public movie page or copied into browser storage.
+*/
 async function fetchTMDB(movie){
-    const token = await getTMDBTokenAsync();
-    if(!token){
-        console.warn("CINEFLIX TMDB: token missing. Check admin_settings.tmdb_token.");
-        return null;
-    }
-
-    /* TMDB accepts either a v4 Read Access Token (Bearer) or a v3 API key
-       (api_key query parameter). The admin setting may contain either. */
-    const isV4ReadToken = token.split(".").length === 3;
-    const headers = { accept:"application/json" };
-    if(isV4ReadToken) headers.Authorization = `Bearer ${token}`;
-
-    const authorizedURL = value => {
-        const url = new URL(value);
-        if(!isV4ReadToken) url.searchParams.set("api_key",token);
-        return url.toString();
-    };
-
     const tmdbFetch = async value => {
-        const controller = new AbortController();
-        const timer = setTimeout(()=>controller.abort(),15000);
-        try{
-            return await fetch(authorizedURL(value),{
-                headers,
-                cache:"no-store",
-                signal:controller.signal
-            });
-        }finally{
-            clearTimeout(timer);
+        const requestUrl = new URL(value);
+        const {data,error} = await supabaseClient.functions.invoke("cineflix-tmdb",{
+            body:{
+                path:requestUrl.pathname,
+                query:Object.fromEntries(requestUrl.searchParams.entries())
+            }
+        });
+        if(error){
+            console.error("CINEFLIX TMDB Edge Function error:",error);
+            throw error;
         }
+        return {
+            ok:true,
+            status:200,
+            json:async()=>data,
+            text:async()=>JSON.stringify(data)
+        };
     };
 
     const explicitId = first(
@@ -2417,21 +2389,14 @@ async function fetchTMDB(movie){
             };
 
             let searchResponse = await tmdbFetch(makeSearchURL(true));
-            if(!searchResponse.ok){
-                console.warn("CINEFLIX TMDB search failed:",searchResponse.status,await searchResponse.text().catch(()=>""));
-                return null;
-            }
             let searchData = await searchResponse.json();
             let results = Array.isArray(searchData?.results) ? searchData.results : [];
 
-            /* Some database records have an inaccurate year. Retry title-only
-               before giving up, instead of silently falling back to one image. */
+            /* Retry by title alone if the stored year does not match TMDB. */
             if(!results.length && year){
                 searchResponse = await tmdbFetch(makeSearchURL(false));
-                if(searchResponse.ok){
-                    searchData = await searchResponse.json();
-                    results = Array.isArray(searchData?.results) ? searchData.results : [];
-                }
+                searchData = await searchResponse.json();
+                results = Array.isArray(searchData?.results) ? searchData.results : [];
             }
             if(!results.length){
                 console.warn("CINEFLIX TMDB: no title match for",title,year || "");
@@ -2452,28 +2417,25 @@ async function fetchTMDB(movie){
 
         const imageUrl = new URL(`https://api.themoviedb.org/3/${mediaTypePath}/${encodeURIComponent(mediaIdToFetch)}/images`);
 
-        /* Fetch metadata and the complete backdrop gallery independently.
-           A details failure must not discard a successful /images response. */
+        /* Fetch details and the complete backdrop gallery independently. */
         const [detailResult,imageResult] = await Promise.allSettled([
             tmdbFetch(detailUrl.toString()),
             tmdbFetch(imageUrl.toString())
         ]);
 
         const data = { images:{backdrops:[]} };
-        if(detailResult.status === "fulfilled" && detailResult.value.ok){
+        if(detailResult.status === "fulfilled"){
             const detailData = await detailResult.value.json().catch(()=>null);
             if(detailData) Object.assign(data,detailData);
-        }else if(detailResult.status === "fulfilled"){
-            console.warn("CINEFLIX TMDB details failed:",detailResult.value.status);
+        }else{
+            console.warn("CINEFLIX TMDB details request failed:",detailResult.reason);
         }
 
         let imageData = null;
-        if(imageResult.status === "fulfilled" && imageResult.value.ok){
+        if(imageResult.status === "fulfilled"){
             imageData = await imageResult.value.json().catch(()=>null);
-        }else if(imageResult.status === "fulfilled"){
-            console.warn("CINEFLIX TMDB images failed:",imageResult.value.status,await imageResult.value.text().catch(()=>""));
         }else{
-            console.warn("CINEFLIX TMDB images request error:",imageResult.reason);
+            console.warn("CINEFLIX TMDB images request failed:",imageResult.reason);
         }
 
         if(!Array.isArray(imageData?.backdrops) || !imageData.backdrops.length){
@@ -2481,7 +2443,7 @@ async function fetchTMDB(movie){
             retryUrl.searchParams.set("include_image_language","en,null");
             try{
                 const retryResponse = await tmdbFetch(retryUrl.toString());
-                if(retryResponse.ok) imageData = await retryResponse.json().catch(()=>imageData);
+                imageData = await retryResponse.json().catch(()=>imageData);
             }catch(error){
                 console.warn("CINEFLIX TMDB image retry failed:",error);
             }
@@ -2729,31 +2691,21 @@ function normalizeClips(movie,tmdb){
         })
         .filter(x=>x.image);
 
-    /* Movie Clips are Admin-controlled only.
-   No TMDB backdrop is used here. One Admin URL is saved as four
-   crop views so the public Movie Clips slider always has 4 slides. */
+    /* TMDB's real backdrop gallery is preferred when available.
+       Admin-saved clips remain intact as a fallback, including the existing
+       2×4 collage crop behavior when the movie has no TMDB gallery. */
     const savedClipList = normalizeList(movie.clips);
-    if(savedClipList.length){
-        const source = savedClipList.find(x=>x.source_url)?.source_url || "";
-        if(source){
-            /* Admin supplies one 2×4 collage. Use only images 3,4,5,6:
-               3 = row 2 left, 4 = row 2 right,
-               5 = row 3 left, 6 = row 3 right. */
-            const crops = ["panel3","panel4","panel5","panel6"];
-            return crops.map((crop,i)=>({
-                image:source,
-                source_url:source,
-                crop,
-                quote:savedClipList[i]?.quote || ""
-            }));
-        }
-        /* A single saved clip must not block the TMDB gallery.
-           Keep multiple explicitly saved admin clips, but when only one
-           image exists, try TMDB first so the carousel can show up to 5
-           distinct movie backdrops. The single saved image remains a fallback. */
-        if(savedClipList.length > 1){
-            return savedClipList.slice(0,5);
-        }
+    const savedClipSource = savedClipList.find(x=>x.source_url)?.source_url || "";
+    const savedClipCrops = savedClipSource
+        ? ["panel3","panel4","panel5","panel6"].map((crop,i)=>({
+            image:savedClipSource,
+            source_url:savedClipSource,
+            crop,
+            quote:savedClipList[i]?.quote || ""
+        }))
+        : [];
+    if(savedClipList.length > 1 && !savedClipSource){
+        return savedClipList.slice(0,5);
     }
 
     /* =========================================================
@@ -2800,6 +2752,9 @@ function normalizeClips(movie,tmdb){
 
     /* TMDB returned no backdrop gallery: preserve a single saved admin clip
        as a fallback instead of losing the existing admin content. */
+    if(savedClipCrops.length){
+        return savedClipCrops;
+    }
     if(savedClipList.length){
         return savedClipList.slice(0,5);
     }
