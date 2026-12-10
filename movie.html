@@ -888,32 +888,25 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
 }
 
 /* =========================
-   MORE LIKE THIS — MATCH HOME MOVIE CARDS
-   Same vertical poster, bottom metadata and title-below layout.
+   MORE LIKE THIS — VERTICAL GRID (ORIGINAL LAYOUT)
+   Poster metadata stays inside the poster; title stays below it.
 ========================= */
 .similar-row{
-    display:flex;
-    flex-wrap:nowrap;
-    align-items:flex-start;
+    display:grid;
+    grid-template-columns:repeat(6,minmax(0,1fr));
+    align-items:start;
     gap:14px;
     width:100%;
     padding:5px 4px 15px;
-    overflow-x:auto;
-    overflow-y:hidden;
-    -webkit-overflow-scrolling:touch;
-    scrollbar-width:none;
 }
-.similar-row::-webkit-scrollbar{display:none}
 .similar-card-wrap{
-    flex:0 0 176px;
-    width:176px;
+    width:100%;
     min-width:0;
     position:relative;
 }
 .similar-card-wrap .movie-card{
     display:block;
     width:100%;
-    flex:none;
     aspect-ratio:2/3;
     border-radius:8px;
     overflow:hidden;
@@ -925,8 +918,8 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     transition:transform .3s cubic-bezier(.2,.7,.3,1),box-shadow .3s;
 }
 .similar-card-wrap .movie-card:hover{
-    transform:scale(1.045) translateY(-4px);
-    box-shadow:0 15px 35px rgba(0,0,0,.55);
+    transform:scale(1.035) translateY(-3px);
+    box-shadow:0 15px 35px rgba(0,0,0,.45);
     z-index:4;
 }
 .similar-card-wrap .movie-card > img{
@@ -944,9 +937,9 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
 }
 .similar-card-wrap .movie-info{
     position:absolute;
-    left:11px;
-    right:11px;
-    bottom:10px;
+    left:9px;
+    right:9px;
+    bottom:9px;
     z-index:2;
     display:block;
     pointer-events:none;
@@ -954,7 +947,7 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
 .similar-card-wrap .movie-meta{
     display:flex;
     align-items:center;
-    gap:7px;
+    gap:5px;
     min-width:0;
     margin-top:5px;
     color:#ccc;
@@ -985,17 +978,16 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     overflow:hidden;
     text-overflow:ellipsis;
 }
-@media(max-width:800px){
-    .similar-row{gap:6px;padding:4px 0 13px}
-    .similar-card-wrap{
-        flex:0 0 calc((100% - 12px)/3);
-        width:calc((100% - 12px)/3);
-    }
-    .similar-card-wrap .movie-card{border-radius:6px}
-    .similar-card-wrap .movie-info{left:6px;right:6px;bottom:5px}
-    .similar-card-wrap .movie-meta{gap:3px;margin-top:2px;font-size:6.5px;line-height:1.15}
-    .similar-card-wrap .movie-meta .similar-genre{flex:1 1 auto;max-width:42%}
-    .similar-card-wrap .movie-rating{flex:0 0 auto;white-space:nowrap}
+@media(max-width:900px){
+    .similar-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+}
+@media(max-width:600px){
+    .similar-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:3px 1px 12px}
+    .similar-card-wrap .movie-card{border-radius:7px}
+    .similar-card-wrap .movie-info{left:6px;right:6px;bottom:6px}
+    .similar-card-wrap .movie-meta{gap:3px;margin-top:2px;font-size:7px;line-height:1.15}
+    .similar-card-wrap .movie-meta .similar-genre{max-width:45%}
+    .similar-card-wrap .movie-rating{white-space:nowrap}
     .similar-card-wrap .movie-card-title{margin-top:6px;font-size:11px;line-height:1.2}
 }
 
@@ -1268,7 +1260,6 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     .info-item:nth-child(odd){border-right:1px solid rgba(255,255,255,.08)}
     .info-item:nth-child(even){border-left:0}
     .clip-card{aspect-ratio:16/7}
-    .similar-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 }
 
 @media(max-width:600px){
@@ -1445,11 +1436,6 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     .download-now-btn svg{width:20px;height:20px}
     .download-now-sub{font-size:8px;margin-top:5px}
 
-    .similar-row{
-        grid-template-columns:repeat(3,minmax(0,1fr));
-        gap:9px;
-        padding:3px 1px 12px;
-    }
     .poster-card{
         width:100%;
         border-radius:7px;
@@ -1470,7 +1456,6 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     .info-label{font-size:8.5px}
     .info-value{font-size:9.5px}
     .action{font-size:11px;padding:0 12px}
-    .similar-row{gap:7px}
 }
 
 /* =========================================================
