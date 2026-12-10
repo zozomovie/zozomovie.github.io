@@ -2714,7 +2714,13 @@ function normalizeClips(movie,tmdb){
                 quote:savedClipList[i]?.quote || ""
             }));
         }
-        return savedClipList.slice(0,4);
+        /* A single saved clip must not block the TMDB gallery.
+           Keep multiple explicitly saved admin clips, but when only one
+           image exists, try TMDB first so the carousel can show up to 5
+           distinct movie backdrops. The single saved image remains a fallback. */
+        if(savedClipList.length > 1){
+            return savedClipList.slice(0,5);
+        }
     }
 
     /* =========================================================
@@ -2752,13 +2758,17 @@ function normalizeClips(movie,tmdb){
     .filter(Boolean);
 
     if(tmdbBackdrops.length){
-        /* Use the first available TMDB backdrops. The previous slice(3,8)
-           discarded galleries containing fewer than four images, causing
-           Movie Clips to fall back to a single main backdrop. */
+        /* Use up to 5 unique TMDB backdrops. */
         return [...new Set(tmdbBackdrops)].slice(0,5).map(image => ({
             image,
             quote:""
         }));
+    }
+
+    /* TMDB returned no backdrop gallery: preserve a single saved admin clip
+       as a fallback instead of losing the existing admin content. */
+    if(savedClipList.length){
+        return savedClipList.slice(0,5);
     }
 
     /* If TMDB has no gallery, use saved backdrop/gallery images as a
