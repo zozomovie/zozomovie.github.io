@@ -915,11 +915,14 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
     border:1px solid rgba(255,255,255,.045);
     box-shadow:0 5px 20px rgba(0,0,0,.25);
     cursor:pointer;
-    transition:transform .3s cubic-bezier(.2,.7,.3,1),box-shadow .3s;
+    transition:
+        transform .3s cubic-bezier(.2,.7,.3,1),
+        box-shadow .3s;
 }
 .similar-card-wrap .movie-card:hover{
-    transform:scale(1.035) translateY(-3px);
-    box-shadow:0 15px 35px rgba(0,0,0,.45);
+    /* Exact same hover movement and shadow as index.html posters. */
+    transform:scale(1.045) translateY(-4px);
+    box-shadow:0 15px 35px rgba(0,0,0,.55);
     z-index:4;
 }
 .similar-card-wrap .movie-card > img{
@@ -1054,13 +1057,22 @@ button,a{tap-highlight-color:transparent;-webkit-tap-highlight-color:transparent
 @media(max-width:900px){
     .similar-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 }
-@media(max-width:600px){
-    .similar-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:3px 1px 12px}
-    .similar-card-wrap .movie-card{border-radius:7px}
-    .similar-card-wrap .movie-hover-overlay{gap:6px;background:radial-gradient(circle at center,rgba(0,0,0,.08) 0 20%,rgba(0,0,0,.25) 52%,rgba(0,0,0,.34) 100%)}
+@media(max-width:800px){
+    /* Same responsive poster hover treatment used by index.html; no extra effect. */
+    .similar-card-wrap .movie-card:hover > img{
+        filter:blur(2.5px) brightness(.7);
+    }
+    .similar-card-wrap .movie-hover-overlay{
+        gap:6px;
+        background:radial-gradient(circle at center,rgba(0,0,0,.08) 0 20%,rgba(0,0,0,.25) 52%,rgba(0,0,0,.34) 100%);
+    }
     .similar-card-wrap .movie-hover-play{width:43px;height:43px}
     .similar-card-wrap .movie-hover-play svg{width:39px;height:39px;margin:0;stroke-width:1.8}
     .similar-card-wrap .movie-hover-brand{font-size:9px;letter-spacing:-.1px;padding:0;background:transparent}
+}
+@media(max-width:600px){
+    .similar-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:3px 1px 12px}
+    .similar-card-wrap .movie-card{border-radius:7px}
     .similar-card-wrap .movie-info{left:6px;right:6px;bottom:6px}
     .similar-card-wrap .movie-meta{gap:3px;margin-top:2px;font-size:7px;line-height:1.15}
     .similar-card-wrap .movie-meta .similar-genre{max-width:45%}
