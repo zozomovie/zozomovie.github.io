@@ -2348,19 +2348,33 @@ async function getTMDBTokenAsync(){
 
 async function fetchTMDB(movie){
     const token = await getTMDBTokenAsync();
-    if(!token) return null;
+    if(!token){
+        console.warn("CINEFLIX TMDB: token missing. Check admin_settings.tmdb_token.");
+        return null;
+    }
 
-    const headers = {
-        accept: "application/json",
-        Authorization: `Bearer ${token}`
+    /* TMDB accepts either a v4 Read Access Token (Bearer) or a v3 API key
+       (api_key query parameter). The admin setting may contain either. */
+    const isV4ReadToken = token.split(".").length === 3;
+    const headers = { accept:"application/json" };
+    if(isV4ReadToken) headers.Authorization = `Bearer ${token}`;
+
+    const authorizedURL = value => {
+        const url = new URL(value);
+        if(!isV4ReadToken) url.searchParams.set("api_key",token);
+        return url.toString();
     };
 
-    const tmdbFetch = async (url) => {
+    const tmdbFetch = async value => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        try {
-            return await fetch(url,{headers,cache:"no-store",signal:controller.signal});
-        } finally {
+        const timer = setTimeout(()=>controller.abort(),15000);
+        try{
+            return await fetch(authorizedURL(value),{
+                headers,
+                cache:"no-store",
+                signal:controller.signal
+            });
+        }finally{
             clearTimeout(timer);
         }
     };
@@ -2371,43 +2385,58 @@ async function fetchTMDB(movie){
         movie.tmdb_tv_id, movie.tmdb_tvid, movie.tmdb_series_id
     );
 
-    /* TV Show / Series records must use TMDB's TV endpoints. */
     const categoryText = String(first(
-        movie.category, movie.type, movie.media_type, movie.content_type, movie.contentType, ""
+        movie.category,movie.type,movie.media_type,movie.content_type,movie.contentType,""
     )).toLowerCase();
     const isTV = /tv|series|show|web.?series/.test(categoryText) ||
         !!movie.first_air_date || !!movie.tmdb_tv_id || !!movie.tmdb_tvid || !!movie.tmdb_series_id;
 
     try{
+        const mediaTypePath = isTV ? "tv" : "movie";
         let mediaIdToFetch = explicitId;
 
         if(!mediaIdToFetch){
             const title = first(movie.title,movie.name,movie.original_title,movie.original_name);
             if(!title) return null;
-
             const year = first(
                 movie.year,
                 movie.release_year,
                 String(movie.release_date || movie.first_air_date || "").slice(0,4)
             );
 
-            const searchUrl = new URL(
-                `https://api.themoviedb.org/3/search/${isTV ? "tv" : "movie"}`
-            );
-            searchUrl.searchParams.set("query",String(title));
-            searchUrl.searchParams.set("language","en-US");
-            searchUrl.searchParams.set("page","1");
-            searchUrl.searchParams.set("include_adult","false");
-            if(year){
-                searchUrl.searchParams.set(isTV ? "first_air_date_year" : "year",String(year));
+            const makeSearchURL = includeYear => {
+                const url = new URL(`https://api.themoviedb.org/3/search/${mediaTypePath}`);
+                url.searchParams.set("query",String(title));
+                url.searchParams.set("language","en-US");
+                url.searchParams.set("page","1");
+                url.searchParams.set("include_adult","false");
+                if(includeYear && year){
+                    url.searchParams.set(isTV ? "first_air_date_year" : "year",String(year));
+                }
+                return url.toString();
+            };
+
+            let searchResponse = await tmdbFetch(makeSearchURL(true));
+            if(!searchResponse.ok){
+                console.warn("CINEFLIX TMDB search failed:",searchResponse.status,await searchResponse.text().catch(()=>""));
+                return null;
             }
+            let searchData = await searchResponse.json();
+            let results = Array.isArray(searchData?.results) ? searchData.results : [];
 
-            const searchResponse = await tmdbFetch(searchUrl.toString());
-            if(!searchResponse.ok) return null;
-
-            const searchData = await searchResponse.json();
-            const results = Array.isArray(searchData?.results) ? searchData.results : [];
-            if(!results.length) return null;
+            /* Some database records have an inaccurate year. Retry title-only
+               before giving up, instead of silently falling back to one image. */
+            if(!results.length && year){
+                searchResponse = await tmdbFetch(makeSearchURL(false));
+                if(searchResponse.ok){
+                    searchData = await searchResponse.json();
+                    results = Array.isArray(searchData?.results) ? searchData.results : [];
+                }
+            }
+            if(!results.length){
+                console.warn("CINEFLIX TMDB: no title match for",title,year || "");
+                return null;
+            }
 
             const wanted = String(title).trim().toLowerCase();
             const exact = results.find(item =>
@@ -2417,55 +2446,59 @@ async function fetchTMDB(movie){
             if(!mediaIdToFetch) return null;
         }
 
-        const mediaTypePath = isTV ? "tv" : "movie";
-        const detailUrl = new URL(
-            `https://api.themoviedb.org/3/${mediaTypePath}/${encodeURIComponent(mediaIdToFetch)}`
-        );
+        const detailUrl = new URL(`https://api.themoviedb.org/3/${mediaTypePath}/${encodeURIComponent(mediaIdToFetch)}`);
         detailUrl.searchParams.set("language","en-US");
-        detailUrl.searchParams.set("append_to_response","credits,images,videos");
-        detailUrl.searchParams.set("include_image_language","en,null");
+        detailUrl.searchParams.set("append_to_response","credits,videos");
 
-        const imageUrl = new URL(
-            `https://api.themoviedb.org/3/${mediaTypePath}/${encodeURIComponent(mediaIdToFetch)}/images`
-        );
-        /* Do NOT filter the gallery by language here. TMDB can otherwise
-           return only a single matching backdrop on some mobile/browser
-           requests. We want the complete backdrop gallery. */
+        const imageUrl = new URL(`https://api.themoviedb.org/3/${mediaTypePath}/${encodeURIComponent(mediaIdToFetch)}/images`);
 
-        /* Fetch details and the dedicated image gallery independently.
-           Movie details failing must NOT prevent Movie Clips from using
-           the TMDB /images endpoint. */
+        /* Fetch metadata and the complete backdrop gallery independently.
+           A details failure must not discard a successful /images response. */
+        const [detailResult,imageResult] = await Promise.allSettled([
+            tmdbFetch(detailUrl.toString()),
+            tmdbFetch(imageUrl.toString())
+        ]);
+
         const data = { images:{backdrops:[]} };
-        try{
-            const response = await tmdbFetch(detailUrl.toString());
-            if(response?.ok){
-                const detailData = await response.json();
-                Object.assign(data,detailData || {});
-                data.images = data.images || {};
-            }
-        }catch{}
+        if(detailResult.status === "fulfilled" && detailResult.value.ok){
+            const detailData = await detailResult.value.json().catch(()=>null);
+            if(detailData) Object.assign(data,detailData);
+        }else if(detailResult.status === "fulfilled"){
+            console.warn("CINEFLIX TMDB details failed:",detailResult.value.status);
+        }
 
-        /* The /images endpoint is the authoritative gallery source.
-           Retry once with language inclusion if the unfiltered request
-           fails or returns an empty backdrop list. */
-        try{
-            let imageResponse = await tmdbFetch(imageUrl.toString());
-            let imageData = imageResponse?.ok ? await imageResponse.json() : null;
-            if(!Array.isArray(imageData?.backdrops) || !imageData.backdrops.length){
-                imageUrl.searchParams.set("include_image_language","en,null");
-                imageResponse = await tmdbFetch(imageUrl.toString());
-                imageData = imageResponse?.ok ? await imageResponse.json() : null;
-            }
-            if(Array.isArray(imageData?.backdrops) && imageData.backdrops.length){
-                data.images = data.images || {};
-                data.images.backdrops = imageData.backdrops;
-            }
-        }catch{}
+        let imageData = null;
+        if(imageResult.status === "fulfilled" && imageResult.value.ok){
+            imageData = await imageResult.value.json().catch(()=>null);
+        }else if(imageResult.status === "fulfilled"){
+            console.warn("CINEFLIX TMDB images failed:",imageResult.value.status,await imageResult.value.text().catch(()=>""));
+        }else{
+            console.warn("CINEFLIX TMDB images request error:",imageResult.reason);
+        }
 
-        /* No usable details or images? Keep the caller's fallback logic. */
-        if(!Object.keys(data).length) return null;
+        if(!Array.isArray(imageData?.backdrops) || !imageData.backdrops.length){
+            const retryUrl = new URL(imageUrl.toString());
+            retryUrl.searchParams.set("include_image_language","en,null");
+            try{
+                const retryResponse = await tmdbFetch(retryUrl.toString());
+                if(retryResponse.ok) imageData = await retryResponse.json().catch(()=>imageData);
+            }catch(error){
+                console.warn("CINEFLIX TMDB image retry failed:",error);
+            }
+        }
+
+        if(Array.isArray(imageData?.backdrops) && imageData.backdrops.length){
+            data.images = data.images || {};
+            data.images.backdrops = imageData.backdrops;
+            console.info(`CINEFLIX TMDB: loaded ${imageData.backdrops.length} backdrops for ${mediaTypePath}/${mediaIdToFetch}`);
+        }else{
+            console.warn(`CINEFLIX TMDB: no backdrops returned for ${mediaTypePath}/${mediaIdToFetch}`);
+        }
+
+        data.id = data.id || mediaIdToFetch;
         return data;
     }catch(error){
+        console.error("CINEFLIX TMDB fetch error:",error);
         return null;
     }
 }
